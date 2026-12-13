@@ -1,0 +1,1789 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fuel route</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="{{ favicon }}">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.36.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.36.0/mapbox-gl.js"></script>
+<script>
+try {
+  var choice = localStorage.getItem("fuelroute.theme");
+  if (choice !== "light" && choice !== "dark" && choice !== "auto") choice = "auto";
+  var dark = choice === "dark" || (choice === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themeChoice = choice;
+} catch (e) {
+  document.documentElement.dataset.theme = "light";
+  document.documentElement.dataset.themeChoice = "auto";
+}
+</script>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --ink:#101418;--muted:#4f5b67;--accent:#0071e3;--accent-ink:#fff;
+  --panel:rgba(255,255,255,.74);--panel-solid:#f5f7fa;--panel-border:rgba(255,255,255,.82);
+  --stroke:rgba(16,20,24,.14);--field:rgba(255,255,255,.62);--field-border:rgba(16,20,24,.16);
+  --chip:rgba(16,20,24,.07);--shadow:0 24px 70px rgba(16,20,24,.18),0 4px 16px rgba(16,20,24,.08);
+  --danger:#b42318;--map:#dfe5ea;--tank:rgba(16,20,24,.24);--focus:#0071e3;
+}
+[data-theme="dark"]{
+  --ink:#f4f7fa;--muted:#aab5c2;--accent:#4da3ff;--accent-ink:#04121f;
+  --panel:rgba(18,22,28,.72);--panel-solid:#14181f;--panel-border:rgba(255,255,255,.14);
+  --stroke:rgba(255,255,255,.14);--field:rgba(255,255,255,.06);--field-border:rgba(255,255,255,.16);
+  --chip:rgba(255,255,255,.08);--shadow:0 24px 70px rgba(0,0,0,.55),0 4px 18px rgba(0,0,0,.35);
+  --danger:#ff9b91;--map:#0b0e13;--tank:rgba(255,255,255,.24);--focus:#4da3ff;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{
+  font-family:var(--font);color:var(--ink);background:var(--map);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.58}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+#map{position:fixed;inset:0;background:var(--map)}
+body.picking #map{cursor:crosshair}
+
+.glass{
+  background:var(--panel);border:1px solid var(--panel-border);box-shadow:var(--shadow);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .glass{background:var(--panel-solid);border-color:var(--stroke)}
+}
+@media (prefers-reduced-transparency:reduce){
+  .glass{background:var(--panel-solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
+#sheet{
+  position:fixed;z-index:20;left:20px;top:20px;bottom:20px;
+  width:min(390px,calc(100vw - 40px));display:flex;flex-direction:column;
+  overflow:hidden;border-radius:26px;will-change:transform;
+}
+.panel-scroll{
+  flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;
+  padding:18px 18px calc(18px + env(safe-area-inset-bottom));scrollbar-width:thin;
+}
+.grabber{display:none}
+
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand-mark{
+  width:36px;height:36px;border-radius:12px;background:var(--accent);color:var(--accent-ink);
+  display:grid;place-items:center;font-size:.82rem;font-weight:800;letter-spacing:.02em;flex:none;
+}
+h1{font-size:1.08rem;line-height:1.2;margin:0;letter-spacing:-.01em}
+.tag{font-size:.72rem;color:var(--muted);margin:2px 0 0}
+.icon-btn{
+  flex:none;border:1px solid var(--field-border);background:var(--field);color:var(--ink);
+  border-radius:999px;padding:7px 12px;font-size:.74rem;font-weight:600;
+}
+
+.seg{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;margin:0 0 4px;
+  padding:3px;border-radius:12px;background:var(--chip);
+}
+.seg button{
+  border:0;background:transparent;color:var(--muted);border-radius:9px;
+  padding:8px 3px;font-size:.8rem;font-weight:600;white-space:nowrap;
+}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+
+.points{display:flex;flex-direction:column;gap:2px;margin-top:12px}
+.point-row{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.point-badge{
+  flex:none;width:26px;height:26px;margin-top:24px;border-radius:50%;
+  border:1px solid var(--field-border);background:var(--chip);color:var(--ink);
+  display:grid;place-items:center;font-size:.7rem;font-weight:700;
+}
+.field{position:relative;flex:1;min-width:0}
+.field label{display:block;margin-bottom:4px;font-size:.71rem;font-weight:600;color:var(--muted);letter-spacing:.02em}
+.input-wrap{display:flex;align-items:center;gap:6px;min-width:0}
+.input-wrap input{
+  flex:1;min-width:0;width:100%;padding:10px 11px;border-radius:11px;
+  border:1px solid var(--field-border);background:var(--field);color:var(--ink);
+  font-size:.9rem;
+}
+.input-wrap input::placeholder{color:var(--muted);opacity:1}
+.input-wrap input:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 3px rgba(0,113,227,.18)}
+[data-theme="dark"] .input-wrap input:focus{box-shadow:0 0 0 3px rgba(77,163,255,.22)}
+.map-btn{
+  flex:none;min-height:41px;padding:10px 11px;border-radius:11px;
+  border:1px solid var(--field-border);background:var(--field);color:var(--ink);
+  font-size:.76rem;font-weight:600;
+}
+.map-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.hint{margin:3px 2px 0;font-size:.68rem;color:var(--muted);overflow-wrap:anywhere}
+.hint:empty{display:none}
+.menu{
+  position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;
+  max-height:232px;margin:0;padding:4px;list-style:none;overflow-y:auto;
+  border:1px solid var(--stroke);border-radius:13px;background:var(--panel-solid);
+  box-shadow:0 16px 40px rgba(0,0,0,.18);
+}
+.menu li{border-radius:8px}
+.menu li[role="option"]{padding:9px 10px;font-size:.84rem;cursor:pointer;overflow-wrap:anywhere}
+.menu li[role="option"]:hover,.menu li[role="option"].active{background:var(--chip)}
+.menu .menu-label{
+  padding:7px 10px 4px;font-size:.64rem;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--muted);
+}
+.menu .menu-empty{padding:10px;font-size:.8rem;color:var(--muted)}
+.swap-row{display:flex;justify-content:flex-end;margin:2px 2px}
+.swap{
+  width:32px;height:32px;border-radius:50%;border:1px solid var(--field-border);
+  background:var(--field);color:var(--ink);display:grid;place-items:center;
+  font-size:1rem;line-height:1;
+}
+
+.fuel{margin-top:14px}
+.fuel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.fuel-head label{font-size:.71rem;font-weight:600;color:var(--muted)}
+.fuel-head output{font-size:.8rem;font-weight:700}
+input[type="range"]{width:100%;margin:8px 0 6px;accent-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{
+  border:1px solid var(--field-border);background:var(--field);color:var(--ink);
+  border-radius:999px;padding:4px 10px;font-size:.7rem;font-weight:600;
+}
+.primary{
+  width:100%;margin-top:14px;padding:12px 14px;border:0;border-radius:13px;
+  background:var(--accent);color:var(--accent-ink);font-size:.92rem;font-weight:700;
+  box-shadow:0 8px 20px rgba(0,113,227,.22);
+}
+[data-theme="dark"] .primary{box-shadow:0 8px 20px rgba(77,163,255,.2)}
+.error{margin:8px 2px 0;font-size:.79rem;font-weight:600;color:var(--danger);overflow-wrap:anywhere}
+.error:empty{display:none}
+
+.results{display:flex;flex-direction:column;gap:12px;min-width:0;margin-top:16px}
+.summary{border:1px solid var(--stroke);border-radius:18px;background:var(--field);padding:14px;min-width:0}
+.summary-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.eyebrow{margin:0;font-size:.66rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.cost{margin:2px 0 0;font-size:2.1rem;font-weight:700;line-height:1.05;letter-spacing:-.04em}
+.badge{
+  flex:none;border:1px solid var(--stroke);border-radius:999px;background:var(--chip);
+  padding:4px 9px;font-size:.66rem;font-weight:700;color:var(--muted);white-space:nowrap;
+}
+.summary-route{margin:8px 0 0;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.stat{min-width:0;border-radius:12px;background:var(--chip);padding:8px 9px}
+.stat-value{display:block;font-size:.94rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat-label{display:block;margin-top:1px;font-size:.62rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+
+.state-card{border:1px dashed var(--stroke);border-radius:18px;background:var(--field);padding:16px}
+.state-title{margin:0;font-size:.94rem;font-weight:700}
+.state-text{margin:5px 0 0;font-size:.81rem;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.ok-card{border-style:solid;border-color:var(--accent)}
+.ghost-btn{
+  margin-top:10px;border:1px solid var(--field-border);border-radius:10px;
+  background:transparent;color:var(--ink);padding:8px 12px;font-size:.79rem;font-weight:600;
+}
+
+.skeleton{position:relative;overflow:hidden;border-radius:10px;background:var(--chip)}
+.skeleton::after{
+  content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,var(--panel-border),transparent);
+  animation:shimmer 1.2s infinite;
+}
+.skeleton-line{height:12px;margin:8px 0}
+.skeleton-kicker{width:38%;height:9px}
+.skeleton-cost{width:56%;height:30px;margin-top:10px}
+.skeleton-short{width:72%}
+@keyframes shimmer{100%{transform:translateX(100%)}}
+
+.timeline-title{margin:2px 2px 0;font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.timeline{list-style:none;margin:0;padding:0}
+.stop{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--stroke);min-width:0}
+.stop:first-child{border-top:0;padding-top:2px}
+.stop-index{
+  flex:none;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--panel-solid);
+  display:grid;place-items:center;font-size:.7rem;font-weight:700;
+}
+.stop-body{flex:1;min-width:0}
+.stop-name{
+  border:0;background:none;padding:0;text-align:left;color:var(--ink);
+  font-size:.87rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere;
+}
+.stop-name:hover{color:var(--accent)}
+.stop-meta{margin:2px 0 0;font-size:.7rem;color:var(--muted);overflow-wrap:anywhere}
+.tank{display:flex;height:8px;margin:8px 0 4px;border-radius:999px;overflow:hidden;background:var(--chip)}
+.tank i{display:block;height:100%}
+.tank .arrival{background:var(--tank)}
+.tank .buy{background:var(--accent)}
+.tank-caption{margin:0;font-size:.69rem;color:var(--muted);overflow-wrap:anywhere}
+.stop-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;font-size:.77rem}
+.stop-cost{font-weight:700}
+.nav-link{color:var(--accent);font-weight:600;text-decoration:none}
+.nav-link:hover{text-decoration:underline}
+.disclaimer{margin:0 2px;font-size:.66rem;line-height:1.45;color:var(--muted)}
+
+.pick-banner{
+  position:fixed;z-index:60;top:max(12px,env(safe-area-inset-top));left:50%;
+  transform:translateX(-50%);display:flex;align-items:center;gap:10px;
+  max-width:calc(100vw - 24px);padding:9px 10px 9px 14px;border-radius:16px;
+  font-size:.79rem;font-weight:600;
+}
+.pick-banner span{overflow-wrap:anywhere}
+.pick-banner .ghost-btn{margin:0;flex:none;padding:6px 10px;font-size:.73rem}
+
+.map-fallback{
+  position:fixed;z-index:1;inset:0;display:grid;place-items:center;padding:24px;
+  background:var(--map);color:var(--ink);text-align:center;font-size:.9rem;
+}
+.map-fallback p{max-width:360px;margin:0;line-height:1.5}
+
+.point-pin{
+  width:32px;height:32px;padding:0;border:2px solid var(--panel-solid);border-radius:50%;
+  background:var(--accent);color:var(--accent-ink);font:700 13px/26px var(--font);
+  text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.28);cursor:grab;
+}
+.pin{
+  width:28px;height:28px;padding:0;border:2px solid var(--panel-solid);border-radius:50%;
+  background:var(--ink);color:var(--panel-solid);font:700 12px/24px var(--font);
+  text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.28);
+}
+.map-popup{font-family:var(--font);font-size:.77rem;line-height:1.45;color:#101418}
+.map-popup strong{display:block;font-size:.82rem}
+.mapboxgl-popup-content{
+  background:#fff;color:#101418;border-radius:12px;padding:10px 12px;
+  box-shadow:0 10px 30px rgba(0,0,0,.25);
+}
+
+@media (max-width:799px){
+  #sheet{
+    left:8px;right:8px;top:auto;bottom:0;width:auto;
+    height:calc(100dvh - 8px);border-radius:26px 26px 0 0;
+    padding-bottom:env(safe-area-inset-bottom);
+    transform:translate3d(0,calc(100% - 142px),0);
+    transition:transform .34s cubic-bezier(.22,.61,.36,1);
+  }
+  .grabber{
+    display:flex;flex:none;justify-content:center;align-items:center;
+    padding:9px 0 3px;cursor:grab;touch-action:none;
+  }
+  .grabber:active{cursor:grabbing}
+  .grabber span{width:44px;height:5px;border-radius:999px;background:var(--tank)}
+  .panel-scroll{padding:8px 16px calc(24px + env(safe-area-inset-bottom))}
+  .inputs,.form{min-width:0}
+}
+@media (min-width:800px){
+  .pick-banner{right:24px;left:auto;transform:none}
+}
+
+/* ----------  theme menu, route composer, controls ---------- */
+.theme-wrap{position:relative;flex:none}
+.theme-btn{
+  display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;
+  border:1px solid var(--field-border);border-radius:999px;background:var(--field);
+  color:var(--ink);font-size:.76rem;font-weight:600;
+}
+.theme-icon{width:16px;height:16px;display:none}
+[data-theme-choice="auto"] .icon-auto,[data-theme-choice="light"] .icon-light,
+[data-theme-choice="dark"] .icon-dark{display:block}
+.theme-menu{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:90;min-width:152px;padding:5px;
+  border:1px solid var(--stroke);border-radius:14px;background:var(--panel-solid);
+  box-shadow:0 18px 44px rgba(0,0,0,.22);
+}
+.theme-menu button{
+  display:flex;width:100%;align-items:center;justify-content:space-between;gap:14px;
+  min-height:38px;padding:8px 10px;border:0;border-radius:9px;background:transparent;
+  font-size:.84rem;text-align:left;
+}
+.theme-menu button:hover{background:var(--chip)}
+.theme-menu .check{opacity:0;color:var(--accent);font-weight:800}
+.theme-menu button[aria-checked="true"]{font-weight:700}
+.theme-menu button[aria-checked="true"] .check{opacity:1}
+
+#planner{min-width:0}
+#planner[hidden]{display:none!important}
+.route-card{
+  position:relative;margin-top:2px;padding:5px 10px 5px 0;
+  border:1px solid var(--field-border);border-radius:16px;background:var(--field);
+}
+.route-rows{position:relative;z-index:2;margin-left:44px;min-width:0}
+.route-field{padding:5px 0;min-width:0}
+.route-field label{
+  display:block;margin:0 0 1px;font-size:.63rem;font-weight:700;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted);
+}
+.route-field .input-wrap input{
+  width:100%;min-width:0;min-height:27px;padding:2px 0;border:0;border-radius:4px;
+  background:transparent;color:var(--ink);font-size:.97rem;font-weight:500;
+}
+.route-field .input-wrap input:focus{border:0;outline-offset:4px;box-shadow:none}
+.route-field .input-wrap input:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:8px}
+.route-field .input-wrap input::placeholder{color:var(--muted);opacity:1}
+.route-field .input-wrap .pin-btn{margin-right:-4px}
+.route-divider{height:1px;background:var(--stroke);margin-left:-4px}
+.route-rail{position:absolute;left:17px;top:32px;bottom:32px;z-index:1;width:1px}
+.route-rail::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;
+  border-left:2px solid var(--tank);
+}
+.rail-dot{
+  position:absolute;left:-5px;width:11px;height:11px;border-radius:50%;
+  background:var(--accent);border:2px solid var(--panel-solid);
+  box-shadow:0 0 0 1px var(--accent);z-index:2;
+}
+.rail-dot:first-child{top:-5px}
+.rail-dot.finish{top:auto;bottom:-5px;background:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.swap{
+  position:absolute;left:4px;top:50%;transform:translateY(-50%);z-index:3;
+  width:28px;height:28px;padding:0;border:1px solid var(--field-border);border-radius:50%;
+  background:var(--panel-solid);color:var(--muted);display:grid;place-items:center;
+}
+.swap:hover{color:var(--accent)}
+.swap:active{transform:translateY(-50%) scale(.94)}
+.swap svg{width:15px;height:15px}
+.pin-btn{
+  flex:none;width:44px;height:44px;padding:0;border:0;border-radius:11px;
+  background:transparent;color:var(--muted);display:grid;place-items:center;
+}
+.pin-btn:hover{background:var(--chip);color:var(--ink)}
+.pin-btn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.pin-btn svg{width:20px;height:20px}
+.route-field .menu{left:0;right:-6px;top:calc(100% + 3px);z-index:100;max-height:min(46vh,280px)}
+
+.controls{display:flex;flex-direction:column;gap:15px;margin-top:17px}
+.control-label,.fuel-head label{
+  display:block;margin:0;font-size:.64rem;font-weight:700;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted);
+}
+.priority .seg{margin-top:6px}
+.seg{padding:3px;border-radius:12px;background:var(--chip);gap:3px}
+.seg button{padding:7px 3px;font-size:.78rem;border-radius:9px}
+.seg button[aria-pressed="true"]{
+  background:var(--accent);color:var(--accent-ink);box-shadow:0 2px 8px rgba(0,113,227,.22);
+}
+[data-theme="dark"] .seg button[aria-pressed="true"]{box-shadow:0 2px 8px rgba(77,163,255,.18)}
+
+.fuel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.fuel-head output{font-size:.82rem;font-weight:700;font-variant-numeric:tabular-nums}
+.fuel-gauge{position:relative;display:flex;align-items:center;height:34px;margin-top:2px}
+.fuel-gauge::before{
+  content:"";position:absolute;left:0;right:0;top:50%;height:6px;transform:translateY(-50%);
+  border-radius:999px;pointer-events:none;
+  background:linear-gradient(90deg,var(--accent) var(--pct,100%),var(--chip) var(--pct,100%));
+}
+.fuel-gauge input[type="range"]{
+  position:relative;z-index:2;width:100%;height:34px;margin:0;background:transparent;
+  -webkit-appearance:none;appearance:none;accent-color:transparent;
+}
+.fuel-gauge input[type="range"]::-webkit-slider-runnable-track{height:6px;background:transparent}
+.fuel-gauge input[type="range"]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;
+  background:var(--panel-solid);border:2px solid var(--accent);
+  box-shadow:0 2px 8px rgba(0,0,0,.26);
+}
+.fuel-gauge input[type="range"]::-moz-range-track{height:6px;background:transparent}
+.fuel-gauge input[type="range"]::-moz-range-thumb{
+  width:18px;height:18px;border-radius:50%;background:var(--panel-solid);
+  border:2px solid var(--accent);
+}
+.fuel-ticks{position:absolute;left:0;right:0;top:50%;height:14px;transform:translateY(-50%);pointer-events:none}
+.fuel-ticks i{position:absolute;top:0;width:2px;height:14px;border-radius:1px;background:var(--field-border)}
+.fuel-ticks i:nth-child(1){left:25%}
+.fuel-ticks i:nth-child(2){left:50%}
+.fuel-ticks i:nth-child(3){left:75%}
+
+.primary{
+  margin-top:18px;padding:13px 14px;border-radius:14px;font-size:.93rem;letter-spacing:-.01em;
+  box-shadow:0 10px 24px rgba(0,113,227,.24);
+}
+.primary:active{transform:scale(.99)}
+.form-actions{display:flex;align-items:stretch;gap:8px;margin-top:18px}
+.form-actions .primary{margin-top:0;flex:1;min-width:0}
+.done-edit{
+  flex:none;padding:0 16px;border:1px solid var(--field-border);border-radius:14px;
+  background:var(--field);font-size:.84rem;font-weight:650;
+}
+.brand-mark svg{width:20px;height:20px}
+
+
+/* ----------  results, stops, motion ---------- */
+.results{margin-top:18px;gap:12px}
+.summary{
+  border-radius:20px;padding:15px 15px 13px;
+  background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,0)),var(--field);
+}
+[data-theme="dark"] .summary{background:linear-gradient(180deg,rgba(255,255,255,.05),transparent),var(--field)}
+.summary-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.summary-head .cost{font-size:2.35rem;font-weight:750;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.summary-head .eyebrow{margin-top:1px}
+.edit-btn{
+  flex:none;min-height:44px;padding:8px 14px;border:1px solid var(--field-border);
+  border-radius:999px;background:var(--chip);color:var(--ink);font-size:.72rem;font-weight:650;
+}
+.edit-btn:hover{border-color:var(--accent);color:var(--accent)}
+.summary-route{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0 0;font-size:.8rem;line-height:1.35}
+.summary-route .route-text{min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.summary-route .badge{flex:none;padding:3px 8px}
+.summary .stats{margin-top:11px}
+.summary .stat{background:var(--chip)}
+
+.timeline-title{margin:6px 2px 0;font-size:.65rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.timeline{margin:0}
+.stop{display:block;padding:0;border-top:1px solid var(--stroke);min-width:0}
+.stop:first-child{border-top:0;padding-top:0}
+.stop-summary{
+  display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;
+  width:100%;min-height:48px;padding:11px 3px;border:0;border-radius:12px;
+  background:transparent;text-align:left;color:var(--ink);
+}
+.stop-summary:hover{background:var(--chip)}
+.stop-body{display:block;min-width:0}
+.stop-name{
+  display:block;border:0;background:none;padding:0;text-align:left;color:var(--ink);
+  font-size:.86rem;font-weight:650;line-height:1.28;overflow-wrap:anywhere;
+}
+.stop-meta{display:block;margin:2px 0 0;font-size:.69rem;color:var(--muted);overflow-wrap:anywhere}
+.stop-price{font-size:.8rem;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;padding-right:3px}
+.stop .tank{height:6px;margin:7px 0 0}
+.stop[data-open="true"] .stop-index{background:var(--accent);color:var(--accent-ink)}
+.stop-detail{padding:2px 3px 13px 39px;min-width:0}
+.stop-detail .tank-caption{margin:0 0 8px}
+.stop-detail .stop-foot{margin-top:2px;padding-top:8px;border-top:1px solid var(--stroke)}
+.hint.danger{color:var(--danger);font-weight:600}
+.menu li.location{display:flex;align-items:center;gap:8px;font-weight:600}
+.menu li.location::before{content:"\25CE";color:var(--accent);font-size:.9rem}
+
+@keyframes fr-rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes fr-drop{0%{opacity:0;translate:0 -12px}65%{opacity:1;translate:0 1px}100%{opacity:1;translate:0 0}}
+.reveal{animation:fr-rise .5s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(90ms + var(--i,0)*42ms)}
+.summary.reveal{animation-delay:60ms}
+.point-pin,.pin{animation:fr-drop .5s cubic-bezier(.32,.72,0,1) backwards;animation-delay:var(--drop-delay,0ms)}
+
+@media (max-width:799px){
+  #sheet{
+    left:6px;right:6px;bottom:0;width:auto;height:calc(100dvh - 6px);
+    border-radius:24px 24px 0 0;transition:transform .42s cubic-bezier(.32,.72,0,1);
+  }
+  .grabber{padding:10px 0 6px}
+  .grabber span{width:40px;height:5px;opacity:.75}
+  .panel-scroll{padding:6px 14px calc(22px + env(safe-area-inset-bottom))}
+  .topbar{margin-bottom:10px}
+  .brand-mark{width:34px;height:34px;border-radius:11px}
+  body.has-plan .tag{display:none}
+  .theme-btn{min-height:44px;padding:0 12px}
+  .seg button{min-height:44px;padding:9px 3px}
+  .summary-head .cost{font-size:2.5rem}
+  .results{margin-top:15px}
+  .route-field .menu{max-height:38vh}
+  body.has-plan #sheet[data-state="collapsed"] .topbar{display:none}
+  body.has-plan #sheet[data-state="collapsed"] .panel-scroll{padding-top:10px}
+  body.has-plan #sheet[data-state="collapsed"] .results{margin-top:0}
+}
+@media (min-width:800px){
+  #sheet{width:min(408px,calc(100vw - 40px))}
+  .panel-scroll{padding:20px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Route map"></div>
+<div id="map-fallback" class="map-fallback" hidden><p></p></div>
+
+<div id="pick-banner" class="pick-banner glass" hidden>
+  <span id="pick-text" aria-live="polite">Tap the map to choose a point.</span>
+  <button id="pick-cancel" class="ghost-btn" type="button">Cancel</button>
+</div>
+
+<aside id="sheet" class="glass" aria-label="Fuel route planner">
+  <div id="grabber" class="grabber" role="button" tabindex="0" aria-label="Resize planner panel" aria-expanded="false"><span></span></div>
+  <div class="panel-scroll">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M7 19c0-4.5 5-3.5 5-8s-2.5-4-2.5-6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="7" cy="19" r="2.1" fill="currentColor"/><circle cx="9.5" cy="5" r="2.1" fill="currentColor"/></svg>
+        </div>
+        <div>
+          <h1>Fuel route</h1>
+          <p class="tag">Smart stops, less spend</p>
+        </div>
+      </div>
+      <div class="theme-wrap">
+        <button id="theme" class="theme-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" aria-label="Theme: Auto">
+          <svg class="theme-icon icon-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor"/></svg>
+          <svg class="theme-icon icon-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <svg class="theme-icon icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.3A8.5 8.5 0 0 1 9.7 4a8.5 8.5 0 1 0 10.3 10.3Z" fill="currentColor"/></svg>
+          <span id="theme-label">Auto</span>
+        </button>
+        <div id="theme-menu" class="theme-menu" role="menu" aria-label="Theme" hidden>
+          <button type="button" role="menuitemradio" data-choice="auto" aria-checked="true">Auto<span class="check" aria-hidden="true">&#10003;</span></button>
+          <button type="button" role="menuitemradio" data-choice="light" aria-checked="false">Light<span class="check" aria-hidden="true">&#10003;</span></button>
+          <button type="button" role="menuitemradio" data-choice="dark" aria-checked="false">Dark<span class="check" aria-hidden="true">&#10003;</span></button>
+        </div>
+      </div>
+    </header>
+
+    <div id="planner">
+      <form id="form" novalidate>
+        <div class="route-card">
+          <div class="route-rail" aria-hidden="true"><span class="rail-dot"></span><span class="rail-dot finish"></span></div>
+          <div class="route-rows">
+            <div class="field route-field" id="start-field">
+              <label for="start">From</label>
+              <div class="input-wrap">
+                <input id="start" name="start" type="text" placeholder="City, ST or lat,lon" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="start-menu">
+                <button id="start-map" class="pin-btn" type="button" aria-label="Choose From on map" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 1 1 13 0C18.5 14.9 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="1.75"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></svg>
+                </button>
+              </div>
+              <p class="hint" id="start-hint" aria-live="polite"></p>
+              <ul class="menu" id="start-menu" role="listbox" aria-label="From suggestions" hidden></ul>
+            </div>
+            <div class="route-divider" aria-hidden="true"></div>
+            <div class="field route-field" id="finish-field">
+              <label for="finish">To</label>
+              <div class="input-wrap">
+                <input id="finish" name="finish" type="text" placeholder="City, ST or lat,lon" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="finish-menu">
+                <button id="finish-map" class="pin-btn" type="button" aria-label="Choose To on map" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 1 1 13 0C18.5 14.9 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="1.75"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></svg>
+                </button>
+              </div>
+              <p class="hint" id="finish-hint" aria-live="polite"></p>
+              <ul class="menu" id="finish-menu" role="listbox" aria-label="To suggestions" hidden></ul>
+            </div>
+          </div>
+          <button id="swap" class="swap" type="button" aria-label="Swap From and To" title="Swap From and To">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v13m0 0-3-3m3 3 3-3M17 20V7m0 0-3 3m3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="controls">
+          <div class="priority">
+            <span class="control-label" id="priority-label">Optimize for</span>
+            <div class="seg" id="presets" role="group" aria-labelledby="priority-label"></div>
+          </div>
+
+          <div class="fuel">
+            <div class="fuel-head">
+              <label for="fuel">Fuel in tank</label>
+              <output id="gallons" for="fuel">50 gal</output>
+            </div>
+            <div class="fuel-gauge">
+              <input id="fuel" type="range" min="0" max="50" value="50" step="0.5">
+              <span class="fuel-ticks" aria-hidden="true"><i></i><i></i><i></i></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button id="go" class="primary" type="submit">Plan route</button>
+          <button id="done-edit" class="done-edit" type="button" hidden>Done</button>
+        </div>
+        <p id="error" class="error" role="alert"></p>
+      </form>
+    </div>
+
+    <section id="result" class="results" aria-live="polite"></section>
+  </div>
+</aside>
+
+{{ plan|json_script:"plan" }}
+{{ token|json_script:"token" }}
+<script>
+(() => {
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const root = document.documentElement;
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const PRESETS = {Cheapest: [0.9, 0.05, 0.05], Balanced: [0.6, 0.2, 0.2], Fastest: [0.2, 0.2, 0.6]};
+const RECENT_KEY = "fuelroute.recent";
+const THEME_KEY = "fuelroute.theme";
+
+let preset = "Balanced";
+let map = null;
+let currentPlan = null;
+let pickMode = null;
+let stopMarkers = [];
+const pointMarkers = {};
+
+const FIELDS = {
+  start: {name: "start", input: $("start"), menu: $("start-menu"), hint: $("start-hint"),
+          coords: null, seq: 0, timer: 0, active: -1, items: [], options: []},
+  finish: {name: "finish", input: $("finish"), menu: $("finish-menu"), hint: $("finish-hint"),
+           coords: null, seq: 0, timer: 0, active: -1, items: [], options: []},
+};
+
+function showError(message) { $("error").textContent = message || ""; }
+function clearError() { showError(""); }
+
+function firstError(body) {
+  if (typeof body === "string") return body;
+  if (!body || typeof body !== "object") return "Something went wrong.";
+  const entry = Object.entries(body)[0];
+  if (!entry) return "Something went wrong.";
+  const [key, value] = entry;
+  const text = firstError(Array.isArray(value) ? value[0] : value);
+  return ["detail", "non_field_errors", "0"].includes(key) ? text : key + ": " + text;
+}
+
+function parseCoords(text) {
+  const match = String(text).trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lon = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return {lat, lon, text: match[1] + "," + match[2]};
+}
+
+function payloadValue(field) {
+  return field.coords || field.input.value.trim();
+}
+
+/* ---------- theme ---------- */
+
+function currentTheme() { return root.dataset.theme === "dark" ? "dark" : "light"; }
+
+const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+let themeChoice = ["auto", "light", "dark"].includes(root.dataset.themeChoice)
+  ? root.dataset.themeChoice : "auto";
+const THEME_NAMES = {auto: "Auto", light: "Light", dark: "Dark"};
+
+function preferredTheme() {
+  if (themeChoice === "auto") return darkMedia.matches ? "dark" : "light";
+  return themeChoice;
+}
+
+function syncThemeButton() {
+  $("theme-label").textContent = THEME_NAMES[themeChoice];
+  $("theme").setAttribute("aria-label", "Theme: " + THEME_NAMES[themeChoice]);
+  for (const item of $("theme-menu").querySelectorAll("[data-choice]")) {
+    item.setAttribute("aria-checked", String(item.dataset.choice === themeChoice));
+  }
+}
+
+function mapStyle() {
+  return currentTheme() === "dark"
+    ? "mapbox://styles/mapbox/dark-v11"
+    : "mapbox://styles/mapbox/light-v11";
+}
+
+function routeColors() {
+  return currentTheme() === "dark"
+    ? {casing: "#0b0f14", line: "#4da3ff"}
+    : {casing: "#ffffff", line: "#0071e3"};
+}
+
+function applyTheme() {
+  const next = preferredTheme();
+  const changed = currentTheme() !== next;
+  root.dataset.theme = next;
+  root.dataset.themeChoice = themeChoice;
+  syncThemeButton();
+  if (changed && map) {
+    map.once("style.load", () => {
+      if (currentPlan) drawMapPlan(currentPlan, false, false);
+    });
+    map.setStyle(mapStyle());
+  }
+}
+
+syncThemeButton();
+$("theme").addEventListener("click", () => {
+  const menu = $("theme-menu");
+  const open = menu.hidden;
+  menu.hidden = !open;
+  $("theme").setAttribute("aria-expanded", String(open));
+  if (open) {
+    const first = menu.querySelector("button");
+    if (first) first.focus();
+  }
+});
+for (const item of $("theme-menu").querySelectorAll("[data-choice]")) {
+  item.addEventListener("click", () => {
+    themeChoice = item.dataset.choice;
+    try { localStorage.setItem(THEME_KEY, themeChoice); } catch (e) { /* optional */ }
+    $("theme-menu").hidden = true;
+    $("theme").setAttribute("aria-expanded", "false");
+    applyTheme();
+    $("theme").focus();
+  });
+}
+document.addEventListener("pointerdown", (event) => {
+  if (!$("theme-menu").hidden && !event.target.closest(".theme-wrap")) {
+    $("theme-menu").hidden = true;
+    $("theme").setAttribute("aria-expanded", "false");
+  }
+});
+$("theme-menu").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const items = Array.from($("theme-menu").querySelectorAll("button"));
+  const index = items.indexOf(document.activeElement);
+  const next = event.key === "ArrowDown"
+    ? (index + 1) % items.length
+    : (index - 1 + items.length) % items.length;
+  items[next].focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("theme-menu").hidden) {
+    $("theme-menu").hidden = true;
+    $("theme").setAttribute("aria-expanded", "false");
+    $("theme").focus();
+  }
+});
+if (darkMedia.addEventListener) {
+  darkMedia.addEventListener("change", () => { if (themeChoice === "auto") applyTheme(); });
+}
+
+/* ---------- suggestions ---------- */
+
+function readRecent() {
+  try {
+    const value = JSON.parse(localStorage.getItem(RECENT_KEY));
+    if (!Array.isArray(value)) return [];
+    return value.map((item) => {
+      if (typeof item === "string") return {label: item, value: item};
+      if (item && typeof item.value === "string") {
+        return {label: String(item.label || item.value), value: item.value};
+      }
+      return null;
+    }).filter((item) =>
+      item && item.value.trim() && item.label.trim() &&
+      !(item.label === item.value && /^Near /i.test(item.label))
+    ).slice(0, 5);
+  } catch (e) {
+    return [];
+  }
+}
+
+function addRecent(value, label) {
+  if (!value) return;
+  const recent = readRecent().filter((item) => item.value !== value);
+  recent.unshift({label: label || value, value});
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent.slice(0, 5))); } catch (e) { /* optional */ }
+}
+
+function closeMenu(field) {
+  clearTimeout(field.timer);
+  field.seq++;
+  field.menu.hidden = true;
+  field.menu.replaceChildren();
+  field.items = [];
+  field.options = [];
+  field.active = -1;
+  field.input.setAttribute("aria-expanded", "false");
+  field.input.removeAttribute("aria-activedescendant");
+}
+
+function setActive(field, index) {
+  field.active = index;
+  field.options.forEach((node, i) => {
+    node.classList.toggle("active", i === index);
+    node.setAttribute("aria-selected", String(i === index));
+  });
+  if (index >= 0 && field.options[index]) {
+    field.input.setAttribute("aria-activedescendant", field.options[index].id);
+    field.options[index].scrollIntoView({block: "nearest"});
+  } else {
+    field.input.removeAttribute("aria-activedescendant");
+  }
+}
+
+function setHint(field, text, danger) {
+  field.hint.textContent = text || "";
+  field.hint.classList.toggle("danger", Boolean(danger));
+}
+
+function openMenu(field, values, emptyText, label, allowLocation) {
+  const entries = values.map((value) => typeof value === "string"
+    ? {label: value, value}
+    : {label: value.label, value: value.value});
+  if (allowLocation) entries.unshift({label: "Use my location", location: true});
+  field.items = entries;
+  field.options = [];
+  const menu = field.menu;
+  menu.replaceChildren();
+  if (label) {
+    const heading = el("li", label, "menu-label");
+    heading.setAttribute("role", "presentation");
+    menu.append(heading);
+  }
+  if (!entries.length) {
+    menu.append(el("li", emptyText || "No matches", "menu-empty"));
+  } else {
+    entries.forEach((entry, index) => {
+      const item = el("li", entry.label, entry.location ? "location" : undefined);
+      item.id = field.name + "-opt-" + index;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", "false");
+      item.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse") event.preventDefault();
+      });
+      item.addEventListener("click", () => {
+        if (entry.location) useMyLocation(field);
+        else choose(field, entry.value, entry.label);
+      });
+      menu.append(item);
+      field.options.push(item);
+    });
+  }
+  menu.hidden = false;
+  field.input.setAttribute("aria-expanded", "true");
+  setActive(field, entries.length ? 0 : -1);
+}
+
+function selectItem(field, entry) {
+  if (!entry) return;
+  if (entry.location) useMyLocation(field);
+  else choose(field, entry.value, entry.label);
+}
+
+function showRecent(field) {
+  const recent = readRecent();
+  const allowLocation = field.name === "start" && Boolean(navigator.geolocation);
+  if (recent.length || allowLocation) {
+    openMenu(field, recent, null, recent.length ? "Recent places" : "Quick start", allowLocation);
+  } else {
+    closeMenu(field);
+  }
+}
+
+function useMyLocation(field) {
+  closeMenu(field);
+  if (!navigator.geolocation) {
+    setHint(field, "Location is not available in this browser.", true);
+    return;
+  }
+  setHint(field, "Finding your location\u2026");
+  navigator.geolocation.getCurrentPosition(async (position) => {
+    const ok = await applyPickedPoint(
+      field.name, position.coords.latitude, position.coords.longitude);
+    if (ok) {
+      addRecent(field.coords, field.input.value);
+      clearError();
+    }
+  }, () => {
+    setHint(field, "Couldn't get your location. Add a city instead.", true);
+  }, {enableHighAccuracy: false, timeout: 9000, maximumAge: 300000});
+}
+
+function loadSuggestions(field) {
+  const query = field.input.value.trim();
+  const seq = ++field.seq;
+  clearTimeout(field.timer);
+  if (query.length < 2) {
+    showRecent(field);
+    return;
+  }
+  field.timer = setTimeout(async () => {
+    if (seq !== field.seq) return;
+    try {
+      const response = await fetch("/api/v1/places/?q=" + encodeURIComponent(query.slice(0, 60)));
+      if (!response.ok) throw new Error("suggestions unavailable");
+      const names = await response.json();
+      if (seq !== field.seq || field.input.value.trim() !== query) return;
+      openMenu(field, names, "No matches");
+    } catch (error) {
+      if (seq === field.seq) openMenu(field, [], "Could not load suggestions");
+    }
+  }, 220);
+}
+
+function choose(field, value, label) {
+  closeMenu(field);
+  const parsed = parseCoords(value);
+  field.coords = parsed ? value : null;
+  field.input.value = label || value;
+  setHint(field, label && label !== value ? "Exact point: " + value : "");
+  if (parsed) setPointMarker(field.name, [parsed.lon, parsed.lat]);
+  else removePointMarker(field.name);
+  addRecent(value, label || value);
+  clearError();
+  field.input.focus();
+}
+
+/* ---------- map points ---------- */
+
+function removePointMarker(name) {
+  if (pointMarkers[name]) {
+    pointMarkers[name].remove();
+    delete pointMarkers[name];
+  }
+}
+
+function setPointMarker(name, lngLat) {
+  if (!map) return;
+  if (pointMarkers[name]) {
+    pointMarkers[name].setLngLat(lngLat);
+    return;
+  }
+  const node = el("button", name === "start" ? "A" : "B", "point-pin");
+  node.type = "button";
+  node.setAttribute("aria-label", name === "start" ? "From point" : "To point");
+  node.title = "Drag to move";
+  const marker = new mapboxgl.Marker({element: node, draggable: true})
+    .setLngLat(lngLat)
+    .addTo(map);
+  marker.on("dragend", () => {
+    const point = marker.getLngLat();
+    applyPickedPoint(name, point.lat, point.lng);
+  });
+  pointMarkers[name] = marker;
+}
+
+function setCoordPoint(name, coords, label) {
+  const field = FIELDS[name];
+  field.coords = coords;
+  field.input.value = label || coords;
+  setHint(field, label && label !== coords ? "Exact point: " + coords : "");
+  const parsed = parseCoords(coords);
+  if (parsed) setPointMarker(name, [parsed.lon, parsed.lat]);
+}
+
+async function applyPickedPoint(name, lat, lon) {
+  const field = FIELDS[name];
+  const coords = lat.toFixed(5) + "," + lon.toFixed(5);
+  const previous = {
+    value: field.input.value, coords: field.coords, hint: field.hint.textContent,
+    danger: field.hint.classList.contains("danger"),
+  };
+  setCoordPoint(name, coords, null);
+  clearError();
+  try {
+    const response = await fetch(
+      "/api/v1/places/nearest/?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon));
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail || "That point is outside the USA.");
+    if (field.coords !== coords) return true;
+    setCoordPoint(name, coords, body.label);
+    refreshSummaryRoute();
+    return true;
+  } catch (error) {
+    if (field.coords !== coords) return true;
+    field.input.value = previous.value;
+    field.coords = previous.coords;
+    setHint(field, previous.hint, previous.danger);
+    const oldPoint = previous.coords && parseCoords(previous.coords);
+    if (oldPoint) setPointMarker(name, [oldPoint.lon, oldPoint.lat]);
+    else removePointMarker(name);
+    setHint(field, error.message, true);
+    return false;
+  }
+}
+
+function syncPointMarker(field) {
+  const parsed = parseCoords(field.coords || field.input.value);
+  if (parsed) setPointMarker(field.name, [parsed.lon, parsed.lat]);
+  else removePointMarker(field.name);
+}
+
+function swapPoints() {
+  const a = FIELDS.start;
+  const b = FIELDS.finish;
+  const value = a.input.value;
+  a.input.value = b.input.value;
+  b.input.value = value;
+  const coords = a.coords;
+  a.coords = b.coords;
+  b.coords = coords;
+  const hint = a.hint.textContent;
+  const danger = a.hint.classList.contains("danger");
+  setHint(a, b.hint.textContent, b.hint.classList.contains("danger"));
+  setHint(b, hint, danger);
+  closeMenu(a);
+  closeMenu(b);
+  syncPointMarker(a);
+  syncPointMarker(b);
+  clearError();
+}
+
+for (const name of Object.keys(FIELDS)) {
+  const field = FIELDS[name];
+  field.input.addEventListener("input", () => {
+    field.coords = null;
+    setHint(field, "");
+    removePointMarker(name);
+    loadSuggestions(field);
+  });
+  field.input.addEventListener("focus", () => {
+    if (field.input.value.trim().length < 2) showRecent(field);
+  });
+  field.input.addEventListener("blur", () => {
+    setTimeout(() => closeMenu(field), 180);
+  });
+  field.input.addEventListener("change", () => {
+    const parsed = parseCoords(field.input.value);
+    if (parsed && !field.coords) applyPickedPoint(name, parsed.lat, parsed.lon);
+  });
+  field.input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (field.menu.hidden) {
+        loadSuggestions(field);
+        return;
+      }
+      const count = field.options.length;
+      if (!count) return;
+      const next = event.key === "ArrowDown"
+        ? (field.active + 1) % count
+        : (field.active - 1 + count) % count;
+      setActive(field, next);
+    } else if (event.key === "Enter" && !field.menu.hidden && field.active >= 0) {
+      event.preventDefault();
+      selectItem(field, field.items[field.active]);
+    } else if (event.key === "Escape" && !field.menu.hidden) {
+      event.preventDefault();
+      closeMenu(field);
+    } else if (event.key === "Tab") {
+      closeMenu(field);
+    }
+  });
+}
+
+/* ---------- map ---------- */
+
+function showMapFallback() {
+  const fallback = $("map-fallback");
+  fallback.querySelector("p").textContent =
+    "Map unavailable. Set MAPBOX_TOKEN to a public pk. token and restart the server.";
+  fallback.hidden = false;
+  $("start-map").disabled = true;
+  $("finish-map").disabled = true;
+}
+
+function stopPick() {
+  pickMode = null;
+  $("pick-banner").hidden = true;
+  $("start-map").setAttribute("aria-pressed", "false");
+  $("finish-map").setAttribute("aria-pressed", "false");
+  document.body.classList.remove("picking");
+}
+
+function armPick(name) {
+  if (!map) {
+    showError("Map is unavailable. Type a city instead.");
+    return;
+  }
+  if (pickMode === name) {
+    stopPick();
+    return;
+  }
+  pickMode = name;
+  $("start-map").setAttribute("aria-pressed", String(name === "start"));
+  $("finish-map").setAttribute("aria-pressed", String(name === "finish"));
+  $("pick-text").textContent = name === "start"
+    ? "Tap the map to set From."
+    : "Tap the map to set To.";
+  $("pick-banner").hidden = false;
+  document.body.classList.add("picking");
+  if (innerWidth < 800) applySheet("collapsed", true);
+}
+
+$("start-map").addEventListener("click", () => armPick("start"));
+$("finish-map").addEventListener("click", () => armPick("finish"));
+$("pick-cancel").addEventListener("click", stopPick);
+$("swap").addEventListener("click", swapPoints);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && pickMode) stopPick();
+});
+
+const token = JSON.parse($("token").textContent);
+if (token && window.mapboxgl) {
+  try {
+    mapboxgl.accessToken = token;
+    map = new mapboxgl.Map({
+      container: "map",
+      center: [-97, 38.5],
+      zoom: 3,
+      style: mapStyle(),
+      attributionControl: false,
+    });
+    map.addControl(new mapboxgl.NavigationControl({showCompass: false}), "top-right");
+    map.addControl(new mapboxgl.AttributionControl({compact: true}), "top-right");
+    map.on("click", async (event) => {
+      if (!pickMode) return;
+      const name = pickMode;
+      const ok = await applyPickedPoint(name, event.lngLat.lat, event.lngLat.lng);
+      if (ok) {
+        stopPick();
+        if (innerWidth < 800) applySheet("half", true);
+      } else {
+        $("pick-text").textContent =
+          FIELDS[name].hint.textContent || "That point can't be used. Try another.";
+      }
+    });
+  } catch (error) {
+    map = null;
+    showMapFallback();
+  }
+} else {
+  showMapFallback();
+}
+
+function clearRoute() {
+  if (map && map.getSource("route")) {
+    map.getSource("route").setData({type: "FeatureCollection", features: []});
+  }
+}
+
+function clearStopMarkers() {
+  stopMarkers.forEach((marker) => marker.remove());
+  stopMarkers = [];
+}
+
+let routeFrame = 0;
+
+function routeFeature(coordinates) {
+  return {type: "Feature", geometry: {type: "LineString", coordinates}};
+}
+
+function simplifyLine(coordinates) {
+  const max = 600;
+  if (coordinates.length <= max) return coordinates;
+  const step = Math.ceil(coordinates.length / max);
+  const out = [];
+  for (let i = 0; i < coordinates.length; i += step) out.push(coordinates[i]);
+  const last = coordinates[coordinates.length - 1];
+  if (out[out.length - 1] !== last) out.push(last);
+  return out;
+}
+
+function drawRoute(plan, animate) {
+  if (!map || !plan || !plan.route || !plan.route.coordinates || !plan.route.coordinates.length) return;
+  if (!map.isStyleLoaded()) return;
+  const colors = routeColors();
+  const coords = simplifyLine(plan.route.coordinates);
+  const full = routeFeature(coords);
+  if (!map.getSource("route")) {
+    map.addSource("route", {type: "geojson", data: full});
+    map.addLayer({
+      id: "route-casing", type: "line", source: "route",
+      layout: {"line-cap": "round", "line-join": "round"},
+      paint: {"line-color": colors.casing, "line-width": 9, "line-opacity": 0.92},
+    });
+    map.addLayer({
+      id: "route-line", type: "line", source: "route",
+      layout: {"line-cap": "round", "line-join": "round"},
+      paint: {"line-color": colors.line, "line-width": 5.5},
+    });
+  } else {
+    if (map.getLayer("route-casing")) map.setPaintProperty("route-casing", "line-color", colors.casing);
+    if (map.getLayer("route-line")) map.setPaintProperty("route-line", "line-color", colors.line);
+  }
+  cancelAnimationFrame(routeFrame);
+  if (animate && !reduced && coords.length > 2) {
+    map.getSource("route").setData(routeFeature(coords.slice(0, 2)));
+    const started = performance.now();
+    const duration = 850;
+    const step = (now) => {
+      if (!map || !map.getSource("route")) return;
+      const t = Math.min(1, (now - started) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const end = Math.max(2, Math.round(eased * coords.length));
+      map.getSource("route").setData(routeFeature(coords.slice(0, end)));
+      if (t < 1) routeFrame = requestAnimationFrame(step);
+    };
+    routeFrame = requestAnimationFrame(step);
+  } else {
+    map.getSource("route").setData(full);
+  }
+}
+
+function addStopMarkers(plan) {
+  plan.fuel_stops.forEach((stop, index) => {
+    const pin = el("button", String(index + 1), "pin");
+    pin.type = "button";
+    pin.style.setProperty("--drop-delay", 120 + index * 60 + "ms");
+    pin.setAttribute("aria-label", "Fuel stop " + (index + 1) + ": " + stop.name);
+    const info = el("div", undefined, "map-popup");
+    info.append(
+      el("strong", stop.name),
+      el("div", stop.city + ", " + stop.state),
+      el("div", stop.gallons + " gal, $" + stop.cost)
+    );
+    const marker = new mapboxgl.Marker({element: pin})
+      .setLngLat([stop.lon, stop.lat])
+      .setPopup(new mapboxgl.Popup({offset: 18, closeButton: false}).setDOMContent(info))
+      .addTo(map);
+    pin.addEventListener("click", () => selectStop(index, {fly: false, scroll: true}));
+    stopMarkers.push(marker);
+  });
+}
+
+function fitToPlan(plan) {
+  const line = plan.route.coordinates;
+  if (!line.length) return;
+  const bounds = line.reduce(
+    (box, point) => box.extend(point),
+    new mapboxgl.LngLatBounds(line[0], line[0])
+  );
+  const desktop = innerWidth >= 800;
+  const bottom = desktop ? 80 : Math.min(Math.round(innerHeight * 0.46), 340);
+  map.fitBounds(bounds, {
+    padding: {top: 80, bottom: bottom, left: desktop ? 440 : 50, right: 50},
+    maxZoom: 12,
+    duration: reduced ? 0 : 1000,
+  });
+}
+
+function drawMapPlan(plan, fit, animate) {
+  if (!map) return;
+  if (!map.isStyleLoaded()) {
+    map.once("style.load", () => drawMapPlan(plan, fit, animate));
+    return;
+  }
+  drawRoute(plan, Boolean(animate));
+  const line = plan.route.coordinates;
+  if (line.length) {
+    setPointMarker("start", line[0]);
+    setPointMarker("finish", line[line.length - 1]);
+  }
+  clearStopMarkers();
+  addStopMarkers(plan);
+  if (fit) fitToPlan(plan);
+}
+
+function focusStop(index, options) {
+  if (!map || !currentPlan) return;
+  const stop = currentPlan.fuel_stops[index];
+  if (!stop) return;
+  const opts = options || {};
+  stopMarkers.forEach((marker, i) => {
+    if (i === index) return;
+    const openPopup = marker.getPopup();
+    if (openPopup && openPopup.isOpen()) openPopup.remove();
+  });
+  if (opts.fly !== false) {
+    map.flyTo({
+      center: [stop.lon, stop.lat],
+      zoom: Math.max(map.getZoom(), 9),
+      duration: reduced ? 0 : 900,
+    });
+  }
+  const marker = stopMarkers[index];
+  if (marker) {
+    const popup = marker.getPopup();
+    if (popup && !popup.isOpen()) popup.addTo(map);
+  }
+}
+
+/* ---------- sheet ---------- */
+
+const sheet = $("sheet");
+const grabber = $("grabber");
+const sheetStates = {collapsed: 0, half: 0, full: 0};
+let sheetState = "collapsed";
+let sheetY = 0;
+
+function measureSheet() {
+  const height = sheet.getBoundingClientRect().height || innerHeight;
+  const peek = Math.min(250, Math.max(226, height * 0.27));
+  sheetStates.collapsed = Math.max(0, height - peek);
+  const halfVisible = Math.max(300, innerHeight * 0.56);
+  sheetStates.half = Math.max(0, Math.min(sheetStates.collapsed, height - halfVisible));
+  sheetStates.full = 0;
+}
+
+function applySheet(state, animate) {
+  if (innerWidth >= 800) {
+    sheet.style.transform = "";
+    sheet.style.transition = "";
+    sheet.dataset.state = "desktop";
+    return;
+  }
+  measureSheet();
+  const y = sheetStates[state] === undefined ? sheetStates.collapsed : sheetStates[state];
+  sheetY = y;
+  sheetState = state;
+  if (state === "collapsed") sheet.querySelector(".panel-scroll").scrollTop = 0;
+  sheet.style.transition = animate && !reduced
+    ? "transform .42s cubic-bezier(.32,.72,0,1)"
+    : "none";
+  sheet.style.transform = "translate3d(0," + y + "px,0)";
+  sheet.dataset.state = state;
+  grabber.setAttribute("aria-expanded", String(state !== "collapsed"));
+}
+
+function cycleSheet() {
+  const next = sheetState === "collapsed" ? "half" : sheetState === "half" ? "full" : "collapsed";
+  applySheet(next, true);
+}
+
+grabber.addEventListener("pointerdown", (event) => {
+  if (innerWidth >= 800) return;
+  event.preventDefault();
+  grabber.setPointerCapture(event.pointerId);
+  grabber.focus();
+  measureSheet();
+  const startY = event.clientY;
+  const base = sheetY;
+  let moved = false;
+  sheet.style.transition = "none";
+
+  const move = (moveEvent) => {
+    const delta = moveEvent.clientY - startY;
+    if (Math.abs(delta) > 4) moved = true;
+    const y = Math.max(sheetStates.full, Math.min(sheetStates.collapsed, base + delta));
+    sheetY = y;
+    sheet.style.transform = "translate3d(0," + y + "px,0)";
+  };
+
+  const end = () => {
+    grabber.removeEventListener("pointermove", move);
+    grabber.removeEventListener("pointerup", end);
+    grabber.removeEventListener("pointercancel", end);
+    if (!moved) {
+      cycleSheet();
+      return;
+    }
+    const choices = [["full", sheetStates.full], ["half", sheetStates.half], ["collapsed", sheetStates.collapsed]];
+    let nearest = choices[0];
+    for (const choice of choices) {
+      if (Math.abs(choice[1] - sheetY) < Math.abs(nearest[1] - sheetY)) nearest = choice;
+    }
+    applySheet(nearest[0], true);
+  };
+
+  grabber.addEventListener("pointermove", move);
+  grabber.addEventListener("pointerup", end);
+  grabber.addEventListener("pointercancel", end);
+});
+
+grabber.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    cycleSheet();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    applySheet("full", true);
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    applySheet("collapsed", true);
+  }
+});
+
+let resizeTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (innerWidth >= 800) applySheet("full", false);
+    else applySheet(sheetState, false);
+  }, 120);
+});
+
+/* ---------- form + results ---------- */
+
+for (const name of Object.keys(PRESETS)) {
+  const button = el("button", name);
+  button.type = "button";
+  button.setAttribute("aria-pressed", String(name === preset));
+  button.addEventListener("click", () => {
+    preset = name;
+    for (const child of $("presets").children) {
+      child.setAttribute("aria-pressed", String(child === button));
+    }
+  });
+  $("presets").append(button);
+}
+
+const fuel = $("fuel");
+const gallons = $("gallons");
+function setFuel(value) {
+  fuel.value = value;
+  const amount = Number(fuel.value);
+  const text = amount.toLocaleString("en-US", {maximumFractionDigits: 2}) + " gal";
+  gallons.textContent = text;
+  fuel.setAttribute("aria-valuetext", text);
+  const pct = Math.max(0, Math.min(100, amount / Number(fuel.max) * 100));
+  fuel.parentElement.style.setProperty("--pct", pct + "%");
+}
+fuel.addEventListener("input", () => setFuel(fuel.value));
+setFuel(fuel.value);
+
+function setBusy(busy) {
+  $("go").disabled = busy;
+  $("go").textContent = busy ? "Planning\u2026" : "Plan route";
+}
+
+function renderEmpty() {
+  const result = $("result");
+  result.setAttribute("aria-busy", "false");
+  const card = el("div", undefined, "state-card");
+  card.append(
+    el("p", "Plan your first route", "state-title"),
+    el("p", "Enter a start and destination, or drop A and B on the map.", "state-text")
+  );
+  result.replaceChildren(card);
+}
+
+function renderLoading() {
+  const result = $("result");
+  result.setAttribute("aria-busy", "true");
+  const summary = el("div", undefined, "summary");
+  summary.append(
+    el("div", undefined, "skeleton skeleton-kicker"),
+    el("div", undefined, "skeleton skeleton-cost"),
+    el("div", undefined, "skeleton skeleton-line skeleton-short"),
+    el("div", undefined, "skeleton skeleton-line")
+  );
+  const list = el("div", undefined, "state-card");
+  list.append(
+    el("div", undefined, "skeleton skeleton-line"),
+    el("div", undefined, "skeleton skeleton-line skeleton-short"),
+    el("div", undefined, "skeleton skeleton-line")
+  );
+  result.replaceChildren(summary, list);
+}
+
+function renderError(message, retry, title) {
+  const result = $("result");
+  result.setAttribute("aria-busy", "false");
+  const card = el("div", undefined, "state-card");
+  card.append(
+    el("p", title || "Couldn't plan this route", "state-title"),
+    el("p", message, "state-text")
+  );
+  if (retry) {
+    const button = el("button", "Try again", "ghost-btn");
+    button.type = "button";
+    button.addEventListener("click", retry);
+    card.append(button);
+  }
+  result.replaceChildren(card);
+}
+
+function shortDuration(minutes) {
+  const total = Math.max(1, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  return hours ? hours + "h " + mins + "m" : mins + "m";
+}
+
+function metric(value, label) {
+  const wrap = el("div", undefined, "stat");
+  wrap.append(el("span", value, "stat-value"), el("span", label, "stat-label"));
+  return wrap;
+}
+
+let expandedStop = -1;
+
+function selectStop(index, options) {
+  if (!currentPlan) return;
+  const opts = options || {};
+  const items = Array.from($("result").querySelectorAll(".stop"));
+  if (!items.length) return;
+  if (opts.toggle && expandedStop === index) {
+    expandedStop = -1;
+    for (const item of items) {
+      item.dataset.open = "false";
+      const row = item.querySelector(".stop-summary");
+      const detail = item.querySelector(".stop-detail");
+      if (row) row.setAttribute("aria-expanded", "false");
+      if (detail) detail.hidden = true;
+    }
+    const marker = stopMarkers[index];
+    const popup = marker && marker.getPopup();
+    if (popup && popup.isOpen()) popup.remove();
+    return;
+  }
+  expandedStop = index;
+  items.forEach((item, i) => {
+    const open = i === index;
+    item.dataset.open = String(open);
+    const row = item.querySelector(".stop-summary");
+    const detail = item.querySelector(".stop-detail");
+    if (row) row.setAttribute("aria-expanded", String(open));
+    if (detail) detail.hidden = !open;
+  });
+  focusStop(index, opts);
+  if (opts.scroll && items[index]) {
+    if (innerWidth < 800 && sheetState === "collapsed") applySheet("half", true);
+    items[index].scrollIntoView({block: "nearest", behavior: reduced ? "auto" : "smooth"});
+  }
+}
+
+function summaryLabel(name, planValue) {
+  const field = FIELDS[name];
+  if (field.coords && field.coords === planValue && field.input.value &&
+      field.input.value !== field.coords) {
+    return field.input.value;
+  }
+  return planValue;
+}
+
+function refreshSummaryRoute() {
+  if (!currentPlan) return;
+  const text = document.querySelector(".summary-route .route-text");
+  if (!text) return;
+  text.textContent = summaryLabel("start", currentPlan.start) + " \u2192 " +
+    summaryLabel("finish", currentPlan.finish);
+}
+
+function renderPlan(plan, badgeText) {
+  const result = $("result");
+  result.setAttribute("aria-busy", "false");
+
+  const summary = el("section", undefined, "summary reveal");
+  const top = el("div", undefined, "summary-head");
+  const amount = el("div");
+  amount.append(el("p", "Fuel to buy", "eyebrow"), el("p", "$" + plan.total_fuel_cost, "cost"));
+  const edit = el("button", "Edit trip", "edit-btn");
+  edit.type = "button";
+  edit.id = "edit-trip";
+  edit.setAttribute("aria-expanded", String(!$("planner").hidden));
+  edit.addEventListener("click", () => {
+    if ($("planner").hidden) startEdit();
+    else cancelEdit();
+  });
+  top.append(amount, edit);
+
+  const routeLine = el("p", undefined, "summary-route");
+  routeLine.append(
+    el("span", summaryLabel("start", plan.start) + " \u2192 " + summaryLabel("finish", plan.finish), "route-text"),
+    el("span", badgeText || preset, "badge")
+  );
+  summary.append(top, routeLine);
+
+  const stats = el("div", undefined, "stats");
+  stats.append(
+    metric(Math.round(plan.total_distance_miles).toLocaleString("en-US"), "miles"),
+    metric(shortDuration(plan.estimated_duration_minutes), "time"),
+    metric(String(plan.fuel_stops.length), plan.fuel_stops.length === 1 ? "stop" : "stops")
+  );
+  summary.append(stats);
+
+  const nodes = [summary];
+  if (!plan.fuel_stops.length) {
+    const card = el("div", undefined, "state-card ok-card reveal");
+    card.style.setProperty("--i", 1);
+    card.append(
+      el("p", "No fuel stop needed", "state-title"),
+      el("p", "Your current tank covers the whole trip.", "state-text")
+    );
+    nodes.push(card);
+  } else {
+    nodes.push(el("h2", plan.fuel_stops.length + " fuel stop" +
+      (plan.fuel_stops.length === 1 ? "" : "s"), "timeline-title"));
+    const list = el("ol", undefined, "timeline");
+    plan.fuel_stops.forEach((stop, index) => {
+      const item = el("li", undefined, "stop reveal");
+      item.style.setProperty("--i", index);
+      item.dataset.open = "false";
+
+      const row = el("button", undefined, "stop-summary");
+      row.type = "button";
+      row.id = "stop-row-" + index;
+      row.setAttribute("aria-expanded", "false");
+      row.setAttribute("aria-controls", "stop-detail-" + index);
+
+      const body = el("span", undefined, "stop-body");
+      body.append(
+        el("span", stop.name, "stop-name"),
+        el("span", stop.city + ", " + stop.state + " \u00b7 mile " +
+          Math.round(stop.mile_marker).toLocaleString("en-US"), "stop-meta")
+      );
+
+      const tank = el("span", undefined, "tank");
+      tank.title = "Grey is fuel on arrival; blue is fuel added.";
+      const arrival = el("i", undefined, "arrival");
+      arrival.style.width = Math.max(0, Math.min(100, stop.arrival_gallons / 50 * 100)) + "%";
+      const buy = el("i", undefined, "buy");
+      buy.style.width = Math.max(0, Math.min(100, stop.gallons / 50 * 100)) + "%";
+      tank.append(arrival, buy);
+      body.append(tank);
+
+      row.append(el("span", String(index + 1), "stop-index"), body,
+        el("span", "$" + stop.cost, "stop-price"));
+      row.addEventListener("click", () => selectStop(index, {fly: true, toggle: true}));
+
+      const detail = el("div", undefined, "stop-detail");
+      detail.id = "stop-detail-" + index;
+      detail.hidden = true;
+      const foot = el("div", undefined, "stop-foot");
+      const link = el("a", "Navigate", "nav-link");
+      link.href = "https://www.google.com/maps/search/?api=1&query=" +
+        encodeURIComponent([stop.name, stop.address, stop.city, stop.state].join(", "));
+      link.target = "_blank";
+      link.rel = "noopener";
+      foot.append(el("span", "$" + stop.cost + " at this stop", "stop-cost"), link);
+      detail.append(
+        el("p", "Arrive with " + stop.arrival_gallons + " gal \u00b7 buy " +
+          stop.gallons + " gal at $" + stop.price_per_gallon + "/gal", "tank-caption"),
+        foot
+      );
+
+      item.append(row, detail);
+      list.append(item);
+    });
+    nodes.push(list);
+  }
+
+  nodes.push(el("p", "Prices come from a fixed list. Map pins mark the station's city, not the exact pump.", "disclaimer"));
+  result.replaceChildren(...nodes);
+}
+
+function setEditing(editing) {
+  $("planner").hidden = !editing;
+  $("done-edit").hidden = !editing;
+  const edit = $("edit-trip");
+  if (edit) {
+    edit.hidden = editing;
+    edit.textContent = editing ? "Done" : "Edit trip";
+    edit.setAttribute("aria-expanded", String(editing));
+    edit.setAttribute("aria-label", editing ? "Close the trip editor" : "Edit trip");
+  }
+}
+
+function startEdit() {
+  setEditing(true);
+  if (innerWidth < 800) applySheet("half", true);
+  document.querySelector(".panel-scroll").scrollTo({
+    top: 0, behavior: reduced ? "auto" : "smooth",
+  });
+}
+
+function cancelEdit() {
+  setEditing(false);
+}
+
+$("done-edit").addEventListener("click", cancelEdit);
+
+function showPlan(plan, fit, badgeText, animate) {
+  currentPlan = plan;
+  expandedStop = -1;
+  renderPlan(plan, badgeText);
+  setEditing(false);
+  document.body.classList.add("has-plan");
+  if (map) drawMapPlan(plan, fit !== false, Boolean(animate));
+  if (innerWidth < 800) applySheet("half", true);
+}
+
+function hydrateField(name, value) {
+  const field = FIELDS[name];
+  field.input.value = value;
+  field.coords = null;
+  setHint(field, "");
+  const parsed = parseCoords(value);
+  if (parsed) applyPickedPoint(name, parsed.lat, parsed.lon);
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearError();
+  const start = payloadValue(FIELDS.start);
+  const finish = payloadValue(FIELDS.finish);
+  if (!start) {
+    setHint(FIELDS.start, "Add a starting point.", true);
+    FIELDS.start.input.focus();
+  } else {
+    setHint(FIELDS.start, "");
+  }
+  if (!finish) {
+    setHint(FIELDS.finish, "Add a destination.", true);
+    if (start) FIELDS.finish.input.focus();
+  } else {
+    setHint(FIELDS.finish, "");
+  }
+  if (!start || !finish) return;
+  closeMenu(FIELDS.start);
+  closeMenu(FIELDS.finish);
+  setBusy(true);
+  renderLoading();
+  let fieldIssue = false;
+  for (const name of ["start", "finish"]) {
+    const field = FIELDS[name];
+    const parsed = parseCoords(payloadValue(field));
+    if (parsed && !field.coords) {
+      const ok = await applyPickedPoint(name, parsed.lat, parsed.lon);
+      if (!ok) fieldIssue = true;
+    }
+  }
+  if (fieldIssue) {
+    setBusy(false);
+    renderError("Check the highlighted From/To field and try again.", null, "Check your locations");
+    return;
+  }
+  const startValue = payloadValue(FIELDS.start);
+  const finishValue = payloadValue(FIELDS.finish);
+  const [cost, distance, time] = PRESETS[preset];
+  try {
+    const response = await fetch("/api/v1/route/", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        start: startValue,
+        finish: finishValue,
+        initial_fuel: fuel.value,
+        weights: {cost: cost, distance: distance, time: time},
+      }),
+    });
+    const body = await response.json().catch(() => ({detail: "Unexpected server response."}));
+    if (!response.ok) {
+      if (body && typeof body === "object") {
+        for (const name of ["start", "finish"]) {
+          if (body[name]) {
+            setHint(FIELDS[name], firstError(body[name]), true);
+            fieldIssue = true;
+          }
+        }
+        if (!fieldIssue && body.detail) {
+          const detail = String(body.detail);
+          for (const [name, value] of [["start", start], ["finish", finish]]) {
+            if (value && detail.includes(value)) {
+              setHint(FIELDS[name], detail, true);
+              fieldIssue = true;
+            }
+          }
+        }
+      }
+      throw new Error(firstError(body));
+    }
+    showPlan(body, true, preset, true);
+  } catch (error) {
+    currentPlan = null;
+    clearRoute();
+    clearStopMarkers();
+    document.body.classList.remove("has-plan");
+    const message = fieldIssue
+      ? "Check the highlighted From/To field and try again."
+      : error.message;
+    renderError(message, fieldIssue ? null : () => $("form").requestSubmit(),
+      fieldIssue ? "Check your locations" : null);
+    if (!fieldIssue) showError(error.message);
+  } finally {
+    setBusy(false);
+  }
+});
+
+/* ---------- boot ---------- */
+
+if (innerWidth < 800) applySheet("half", false);
+
+const saved = JSON.parse($("plan").textContent);
+if (saved) {
+  fuel.step = "0.01";
+  setFuel(saved.initial_fuel_gallons || 50);
+  hydrateField("start", saved.start);
+  hydrateField("finish", saved.finish);
+  showPlan(saved, true, "Saved", false);
+} else {
+  renderEmpty();
+}
+})();
+</script>
+</body>
+</html>
